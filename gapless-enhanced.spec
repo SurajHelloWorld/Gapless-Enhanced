@@ -1,10 +1,10 @@
 Name:           gapless-enhanced
 Version:        4.6.2
-Release:        13%{?dist}
+Release:        14%{?dist}
 Summary:        Local-first GTK music player with audio diagnostics and synchronized lyrics
 
 License:        GPL-3.0-or-later
-URL:            https://github.com/SurajHelloWorld/gapless-g4music-nerd-stat
+URL:            https://github.com/SurajHelloWorld/Gapless-Enhanced
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64
 
@@ -72,6 +72,10 @@ ln -s g4music %{buildroot}%{_bindir}/gapless-enhanced
 %{_datadir}/icons/hicolor/symbolic/apps/com.github.neithern.g4music-symbolic.svg
 
 %changelog
+* Sun Dec 27 2026 Local build <local@localhost> - 4.6.2-14
+- Refresh restored lyrics after metadata loads and isolate track changes.
+- Show an animated waveform during lookup.
+
 * Sat Dec 26 2026 Local build <local@localhost> - 4.6.2-13
 - Rename the project and native package to Gapless-Enhanced; preserve app ID and settings.
 - Provide a new executable alias and replace prior NerdStats packages on upgrade.

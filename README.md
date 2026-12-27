@@ -6,12 +6,12 @@ Gapless-Enhanced is an independent fork of [G4Music / Gapless](https://gitlab.gn
 
 ## Downloads
 
-**Current Linux release: 4.6.2-r13**
+**Current Linux release: 4.6.2-r14**
 
 | Platform | Package | Status |
 | :--- | :--- | :--- |
-| Fedora 45 (x86_64) | [Binary RPM](pkgs/fedora/45/gapless-enhanced-4.6.2-13.fc45.x86_64.rpm) | Built and installation-tested |
-| Fedora 45 | [Source RPM](pkgs/fedora/45/gapless-enhanced-4.6.2-13.fc45.src.rpm) | For rebuilding |
+| Fedora 45 (x86_64) | [Binary RPM](pkgs/fedora/45/gapless-enhanced-4.6.2-14.fc45.x86_64.rpm) | Built and installation-tested |
+| Fedora 45 | [Source RPM](pkgs/fedora/45/gapless-enhanced-4.6.2-14.fc45.src.rpm) | For rebuilding |
 | Fedora 45 | [SHA-256 checksums](pkgs/fedora/45/SHA256SUMS) | Integrity verification |
 | Windows x86_64 | [Windows build workflow](.github/workflows/windows.yml) | Separate compatibility edition |
 
@@ -20,14 +20,14 @@ Open the target package and select **Download raw file**. The Fedora binary is u
 On Fedora 45, install or upgrade from the directory containing the downloaded RPM:
 
 ```bash
-sudo dnf install ./gapless-enhanced-4.6.2-13.fc45.x86_64.rpm
+sudo dnf install ./gapless-enhanced-4.6.2-14.fc45.x86_64.rpm
 ```
 
 Verify the downloaded RPM against its SHA-256 value before installing. An unsigned package and its checksum alone do not establish publisher authenticity. This fork deliberately retains the upstream application ID, schema, data/cache paths and `g4music` executable for compatibility. The renamed RPM replaces earlier `g4music-nerdstats` RPMs on upgrade, adds a `gapless-enhanced` command, and conflicts with the upstream G4Music/Gapless packages. Close the player before upgrading.
 
-The Windows source is maintained separately under [`platforms/windows/`](platforms/windows/). It is **not** a Windows port of the current Linux R13 networking policy or lyric synchronization fixes. The Windows workflow builds that edition and exposes its successful build artifacts through Actions. There is no current R13 AppImage; older builds are not advertised as current downloads.
+The Windows source is maintained separately under [`platforms/windows/`](platforms/windows/). It is **not** a Windows port of the current Linux R14 networking policy or lyric synchronization fixes. The Windows workflow builds that edition and exposes its successful build artifacts through Actions. There is no current R14 AppImage; older builds are not advertised as current downloads.
 
-## What makes NerdStats different?
+## What makes Gapless-Enhanced different?
 
 ### Original music-player experience
 
@@ -50,7 +50,7 @@ These are reported file/stream properties, not a guarantee of mastering quality 
 
 Open the lyrics button to reveal a dedicated drawer beside the album artwork. The drawer remembers its open state, follows the playing line and progressively highlights timed words or syllables when such data is available. Click a timed line to seek; scroll manually to browse, then use **Follow lyrics** to resume automatic scrolling.
 
-The Linux R13 lookup prefers higher-quality synchronization over line-only and plain-text results. Previously cached line lyrics remain visible while the app checks for a better match. Local word-timed lyrics take priority.
+With the drawer open, restoring a track starts a lookup once its metadata is ready, even while paused. A small waveform indicates loading. The Linux R14 lookup prefers higher-quality synchronization over line-only and plain-text results. Previously cached line lyrics remain visible while the app checks for a better match. Local word-timed lyrics take priority.
 
 | Source | Supported timing on Linux | Credential |
 | :--- | :--- | :--- |
@@ -105,7 +105,7 @@ meson test -C build --print-errorlogs
 To rebuild the packaged release, use the source RPM:
 
 ```bash
-rpmbuild --rebuild ./pkgs/fedora/45/gapless-enhanced-4.6.2-13.fc45.src.rpm
+rpmbuild --rebuild ./pkgs/fedora/45/gapless-enhanced-4.6.2-14.fc45.src.rpm
 ```
 
 Alternatively, the [RPM packaging script](packaging/build-rpm.sh) builds from a committed Git source tree. GTK4, libadwaita, GStreamer, libcurl, cJSON and libseccomp are the principal Linux dependencies.
@@ -134,7 +134,7 @@ The platform directory contains the preserved Windows source from the previous m
 
 ## Development status
 
-R13 was compiled for Fedora 45 x86_64; all seven Meson test suites passed, including synthetic TTML and timed highlighting regression tests, input matching, provider credentials/header isolation and offline network policy. The RPM passed its digest, installation and help-command smoke checks. Live provider access, the new scroll behavior on a physical KDE Wayland desktop and the current Windows workflow build are not verified by those tests.
+R14 was compiled for Fedora 45 x86_64; all seven Meson test suites passed, including synthetic TTML and timed highlighting regression tests, input matching, provider credentials/header isolation and offline network policy. The RPM passed its digest, installation and help-command smoke checks. Live provider access, the new scroll behavior on a physical KDE Wayland desktop and the current Windows workflow build are not verified by those tests.
 
 Issues and contributions are welcome. For lyric matching problems, include the provider, track title, artist, version/duration and whether the panel reports word, line or plain synchronization. Please do not post full lyrics, API keys, contact emails or private library paths.
 

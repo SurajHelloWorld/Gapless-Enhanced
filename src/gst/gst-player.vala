@@ -39,6 +39,7 @@ namespace G4 {
         private bool _seeking = false;
         private Gst.TagList? _tag_list = null;
         private uint _tag_handle = 0;
+        public string? tag_uri { get; private set; }
         private bool _tag_parsed = false;
         private uint _timer_handle = 0;
         private unowned Thread<void> _main_thread = Thread<void>.self ();
@@ -229,7 +230,7 @@ namespace G4 {
             _tag_handle = run_timeout_once (delay, () => {
                 _tag_handle = 0;
                 _tag_parsed = true;
-                tag_parsed (_current_uri, _tag_list);
+                tag_parsed (tag_uri, _tag_list);
             });
         }
 
@@ -324,6 +325,12 @@ namespace G4 {
             _duration_uri = null;
             _last_error_code = 0;
             _peak_calculator.clear ();
+            // A queued gapless URI may already be ahead of the playing stream.
+            if (_tag_handle != 0) {
+                Source.remove (_tag_handle);
+                _tag_handle = 0;
+            }
+            tag_uri = playing_stream_uri () ?? _current_uri;
             _tag_list = null;
             _tag_parsed = false;
             if (AtomicInt.compare_and_exchange (ref _next_uri_requested, 1, 0)) {

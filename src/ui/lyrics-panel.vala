@@ -6,7 +6,14 @@ namespace G4 {
         private Gtk.Label status;
         private Gtk.Label detail;
         private Gtk.Label source_label;
-        private Gtk.Spinner spinner;
+        private Gtk.DrawingArea wave;
+        private uint wave_tick = 0;
+        private string track_title = "";
+        private string track_artist = "";
+        private string track_album = "";
+        private int64 track_modified = 0;
+        private bool retried = false;
+        private uint retry_timer = 0;
         private Gtk.Image state_icon;
         private Gtk.Button follow_button;
         private Gtk.Stack pages;
@@ -70,10 +77,24 @@ namespace G4 {
             message_box.halign = Gtk.Align.FILL;
             message_box.margin_start = 30;
             message_box.margin_end = 30;
-            spinner = new Gtk.Spinner ();
-            spinner.set_size_request (28, 28);
-            spinner.halign = Gtk.Align.CENTER;
-            spinner.visible = false;
+            wave = new Gtk.DrawingArea ();
+            wave.set_size_request (64, 36);
+            wave.halign = Gtk.Align.CENTER;
+            wave.visible = false;
+            wave.set_draw_func ((area, cr, width, height) => {
+                var color = area.get_color ();
+                double phase = wave_tick == 0 ? 0 : get_monotonic_time () / 175000.0;
+                cr.set_line_cap (Cairo.LineCap.ROUND);
+                cr.set_line_width (4);
+                for (int i = -3; i <= 3; i++) {
+                    double pulse = 0.5 + 0.5 * Math.cos (phase - i * 0.82);
+                    double radius = 2 + (12 - 2 * i.abs ()) * pulse;
+                    cr.set_source_rgba (color.red, color.green, color.blue, 0.38 + pulse * 0.56);
+                    cr.move_to (width / 2 + i * 8, height / 2 - radius);
+                    cr.rel_line_to (0, radius * 2);
+                    cr.stroke ();
+                }
+            });
             state_icon = new Gtk.Image.from_icon_name ("media-view-subtitles-symbolic");
             state_icon.pixel_size = 36;
             state_icon.add_css_class ("lyric-state-icon");
@@ -89,7 +110,7 @@ namespace G4 {
             detail.justify = Gtk.Justification.CENTER;
             detail.add_css_class ("dim-label");
             detail.add_css_class ("lyric-state-detail");
-            message_box.append (spinner);
+            message_box.append (wave);
             message_box.append (state_icon);
             message_box.append (status);
             message_box.append (detail);
@@ -164,7 +185,7 @@ namespace G4 {
                     reload ();
             });
             app.player.tag_parsed.connect ((u,tags) => {
-                if (strcmp (u, uri) == 0 && tags != null) {
+                if (strcmp (u, uri) == 0 && app.player.is_current_stream (uri) && tags != null) {
                     string? value;
                     if (((!)tags).get_string (Gst.Tags.LYRICS, out value) && value != null && ((!)value).length <= 524288) {
                         embedded = (!)value;
@@ -176,10 +197,21 @@ namespace G4 {
 
         public void set_track (Music? track) {
             string new_uri = track?.uri ?? "";
-            if (strcmp (new_uri, uri) == 0) { music = track; return; }
+            // Startup supplies a placeholder and later mutates or replaces it.
+            // Compare saved values, not references to the mutable Music object.
+            bool same_file = new_uri == uri;
             music = track;
+            if (same_file && track_title == (track?.title ?? "") &&
+                track_artist == (track?.artist ?? "") && track_album == (track?.album ?? "") &&
+                track_modified == (track?.modified_time ?? 0)) return;
+            track_title = track?.title ?? "";
+            track_artist = track?.artist ?? "";
+            track_album = track?.album ?? "";
+            track_modified = track?.modified_time ?? 0;
+            cancel_retry ();
+            retried = false;
             uri = new_uri;
-            duration_sec = 0;
+            if (!same_file) duration_sec = 0;
             duration_tries = 0;
             cancel_duration_retry ();
             refresh_duration ();
@@ -193,6 +225,7 @@ namespace G4 {
         }
 
         public void opened () {
+            set_track (app.current_music);
             drawer_open = true;
             duration_tries = 0;
             if (!busy && doc == null) attempted = false;
@@ -207,6 +240,8 @@ namespace G4 {
 
         public void closed () {
             drawer_open = false;
+            cancel_retry ();
+            set_loading (false);
             cancel_duration_retry ();
             stop_scroll ();
             stop_karaoke_tick ();
@@ -240,10 +275,10 @@ namespace G4 {
         private void wait_for_duration () {
             if (duration_retry != 0) return;
             if (duration_tries >= 6) {
-                show_message (_("Track duration unavailable"), _("Try again once the track has loaded."), false, true);
+                show_message (_("Track details unavailable"), _("Try again once the track has loaded."), false, true);
                 return;
             }
-            show_message (_("Loading lyrics"), _("Reading track duration…"), true);
+            show_message (_("Loading lyrics"), _("Reading track details…"), true);
             duration_retry = Timeout.add (750, () => {
                 duration_retry = 0;
                 if (!drawer_open || doc != null) return Source.REMOVE;
@@ -253,13 +288,29 @@ namespace G4 {
             });
         }
 
+        private void cancel_retry () {
+            if (retry_timer != 0) Source.remove (retry_timer);
+            retry_timer = 0;
+        }
+
+        private void set_loading (bool loading) {
+            wave.visible = loading;
+            if (loading && wave_tick == 0 && wave.get_settings ().gtk_enable_animations) {
+                wave_tick = wave.add_tick_callback ((widget, clock) => {
+                    widget.queue_draw ();
+                    return Source.CONTINUE;
+                });
+            } else if (!loading && wave_tick != 0) {
+                wave.remove_tick_callback (wave_tick);
+                wave_tick = 0;
+            }
+        }
+
         private void show_message (string title, string subtitle, bool loading = false, bool can_retry = false) {
             status.label = title;
             detail.label = subtitle;
             detail.visible = subtitle.length > 0;
-            spinner.visible = loading;
-            if (loading) spinner.start ();
-            else spinner.stop ();
+            set_loading (loading);
             state_icon.visible = !loading;
             retry.visible = can_retry;
             footer.visible = false;
@@ -293,7 +344,7 @@ namespace G4 {
         }
 
         private string cache_path (string track_uri, int64 modified) {
-            string key = Checksum.compute_for_string (ChecksumType.SHA256, track_uri + ":" + modified.to_string ());
+            string key = Checksum.compute_for_string (ChecksumType.SHA256, "14:" + track_uri + ":" + modified.to_string () + "\n" + track_title + "\n" + track_artist + "\n" + track_album);
             return Path.build_filename (Environment.get_user_cache_dir (), "g4music", "lyrics", key + ".lrc");
         }
 
@@ -303,7 +354,7 @@ namespace G4 {
 
         private string? get_embedded () {
             if (embedded != "") return embedded;
-            if (app.player.is_current_stream (uri) && app.player.tag_list != null) {
+            if (app.player.tag_uri == uri && app.player.is_current_stream (uri) && app.player.tag_list != null) {
                 string? value;
                 if (((!)app.player.tag_list).get_string (Gst.Tags.LYRICS, out value)
                     && value != null && ((!)value).length <= 524288) return value;
@@ -345,7 +396,7 @@ namespace G4 {
                 return;
             }
             refresh_duration ();
-            if (duration_sec <= 0) {
+            if (duration_sec <= 0 || track_title.strip () == "" || track_artist.strip () == "") {
                 if (doc != null) return;
                 if (duration_tries >= 6 && fallback != null && render ((!)fallback, fallback_source)) return;
                 wait_for_duration ();
@@ -359,15 +410,15 @@ namespace G4 {
             busy = true;
             if (doc == null) show_message (_("Loading lyrics"), _("Searching lyrics providers…"), true);
             string? isrc = null;
-            if (app.player.is_current_stream (uri) && app.player.tag_list != null)
+            if (app.player.tag_uri == uri && app.player.is_current_stream (uri) && app.player.tag_list != null)
                 ((!)app.player.tag_list).get_string (Gst.Tags.ISRC, out isrc);
-            lookup.begin (track.title, track.artist, track.album, isrc ?? "", duration_sec, cache, fallback, fallback_source, refreshing, ++generation);
+            lookup.begin (track_title, track_artist, track_album, isrc ?? "", duration_sec, cache, fallback, fallback_source, refreshing, ++generation, uri);
         }
 
-        private async void lookup (string title, string artist, string album, string isrc, int duration, string cache, string? fallback, string fallback_source, bool refreshing, uint ticket) {
+        private async void lookup (string title, string artist, string album, string isrc, int duration, string cache, string? fallback, string fallback_source, bool refreshing, uint ticket, string requested_uri) {
             var lyrics = yield run_async<string?> (() => lyrics_lookup (title, artist, album, isrc, duration));
             busy = false;
-            if (ticket != generation) {
+            if (ticket != generation || requested_uri != uri) {
                 if (drawer_open) reload ();
                 return;
             }
@@ -386,6 +437,21 @@ namespace G4 {
             }
             if (doc != null) return;
             if (fallback != null && render ((!)fallback, fallback_source)) return;
+            // One bounded retry for startup races or a transient provider miss.
+            if (!drawer_open) return;
+            if (!retried && !refreshing) {
+                retried = true;
+                show_message (_("Loading lyrics"), _("Trying again…"), true);
+                retry_timer = Timeout.add (1400, () => {
+                    retry_timer = 0;
+                    if (drawer_open && ticket == generation && doc == null) {
+                        attempted = false;
+                        reload ();
+                    }
+                    return Source.REMOVE;
+                });
+                return;
+            }
             show_message (_("Lyrics unavailable"), _("No match found, or the lyrics providers could not be reached."), false, true);
         }
 
@@ -415,13 +481,14 @@ namespace G4 {
             if (parsed.lines.length == 0) return false;
             cancel_duration_retry ();
             clear ();
+            cancel_retry ();
             doc = parsed;
             source_label.label = (parsed.word_synced ? _("Word synced") : parsed.synced ? _("Line synced") : _("Plain lyrics")) + " · " + source;
             if (source.has_prefix ("lrc.red")) {
                 source_label.set_markup (Markup.escape_text (parsed.word_synced ? _("Word synced") : _("Line synced")) +
                     " · <a href=\"https://lrc.red\">lrc.red</a>" + (from_cache ? " · " + _("Cached") : ""));
             }
-            spinner.stop ();
+            set_loading (false);
             retry.visible = true;
             source_label.tooltip_text = source_label.label;
             footer.visible = true;
