@@ -20,4 +20,4 @@ Open **Lyrics** to follow the current word or line. Click a timed word or line t
 
 Playback and artwork stay local. Opening the lyrics panel can send track metadata to lyrics providers. Keep it closed to avoid new lookups.
 
-[Lyrics and privacy](docs/lyrics.md) · [Build from source](docs/build.md) · [Windows edition](platforms/windows/) · [Credits](NOTICE.md) · [GPL-3.0-or-later](COPYING)
+[Lyrics and privacy](docs/lyrics.md) · [Build from source](docs/build.md) · [Credits](NOTICE.md) · [GPL-3.0-or-later](COPYING)

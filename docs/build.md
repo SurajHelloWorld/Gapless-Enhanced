@@ -19,7 +19,3 @@ To rebuild the published package from its source RPM, run the following in the d
 ```sh
 rpmbuild --rebuild ./gapless-enhanced-4.6.2-15.fc45.src.rpm
 ```
-
-## Windows
-
-The [Windows edition](../platforms/windows/) has its own [build workflow](../.github/workflows/windows.yml). Linux networking restrictions and R15 lyrics changes apply only to the Linux build.
