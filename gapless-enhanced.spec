@@ -66,7 +66,7 @@ grep -aFq "$expected" %{buildroot}%{_bindir}/g4music
 %files -f g4music.lang
 %license COPYING
 %{_datadir}/gapless-enhanced/
-%doc NOTICE.md README.md OFFLINE-BUILD.md LYRICS-README.md
+%doc NOTICE.md README.md docs/build.md docs/lyrics.md
 %{_bindir}/g4music
 %{_bindir}/gapless-enhanced
 %{_datadir}/applications/com.github.neithern.g4music.desktop
