@@ -2,7 +2,24 @@
 #include "offline.h"
 #include <glib.h>
 #include <stdio.h>
+static const char *hits="{\"hits\":["
+"{\"title\":\"Tum Hi Ho\",\"artist\":\"Arijit Singh\",\"album\":\"Bollywood\",\"duration\":262,\"isrc\":\"QZDTV2000017\"},"
+"{\"title\":\"Tum Hi Ho (From \\\"Film\\\")\",\"artist\":\"Pritam, Arijit Singh, Amitabh Bhattacharya\",\"album\":\"Film\",\"duration\":262,\"isrc\":\"INS181303031\"}]}";
+static gchar *mock_red(const char *url,gpointer data){
+    int *count=data;
+    if(!strcmp(url,"search"))return g_strdup(hits);
+    (*count)++;
+    if(strstr(url,"QZDTV2000017"))return g_strdup("<tt><body><p begin='1s'>Line only</p></body></tt>");
+    g_assert_nonnull(strstr(url,"INS181303031"));
+    return g_strdup("<tt><body><p begin='1.005s'><span begin='1s' end='2s'>Word</span> <span ttm:role='x-bg'><span begin='1s' end='3s'>noise</span></span><span begin='2s' end='3s'>two</span></p></body></tt>");
+}
 int main(void) {
+    int calls=0;
+    g_autofree char *ranked=g4_lyrics_red_match(hits,"Tum Hi Ho","Arijit Singh","Film",262);
+    g_assert_cmpstr(ranked,==,"INS181303031");
+    g_assert_null(g4_lyrics_red_match(hits,"Tum Hi Ho (From Film) (Remix)","Arijit Singh","Film",262));
+    g_autofree char *phase=g4_red_phase("search","QZDTV2000017","Tum Hi Ho","Arijit Singh","Film",262,mock_red,&calls);
+    g_assert_cmpint(calls,==,2);g_assert_nonnull(phase);g_assert_nonnull(strstr(phase,"[00:01.000]<1000,2000>Word<-> <2000,3000>two<->"));
     const char *fixture = "["
       "{\"trackName\":\"Imaginary Song\",\"artistName\":\"Example Artist\",\"duration\":180,\"plainLyrics\":\"test plain\"},"
       "{\"trackName\":\"Imaginary Song\",\"artistName\":\"Example Artist\",\"duration\":182,\"syncedLyrics\":\"[00:01]test synced\"},"
@@ -66,9 +83,9 @@ int main(void) {
     if (!g4_lyrics_helper_start()) return 1;
     if (!g4_enable_offline_mode()) return 2;
     /* Empty track/artist are rejected inside the worker before any request. */
-    gchar *s = g4_lyrics_lookup("", "Test", "", "", 6);
+    gchar *s = g4_lyrics_lookup("", "Test", "", "", 6, FALSE);
     if (s) {g_free(s); return 3;}
-    s = g4_lyrics_lookup("Test", "", "", "", 6);
+    s = g4_lyrics_lookup("Test", "", "", "", 6, FALSE);
     if (s) {g_free(s); return 4;}
     puts("Local helper IPC works after offline filter; invalid requests make no network call");
     return 0;

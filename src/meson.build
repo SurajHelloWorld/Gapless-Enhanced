@@ -9,6 +9,7 @@ sources = [
   'lyrics-network.c',
   'lyrics-network.vapi',
   'ui/lyrics-panel.vala',
+  'ui/sung-row.vala',
   'utils/lrc.vala',
   'gst/ape-demux.c',
   'gst/audio-info.vala',
@@ -50,7 +51,13 @@ sources = [
 conf = configuration_data()
 conf.set_quoted('APP_ID', app_id)
 conf.set_quoted('CODE_NAME', meson.project_name())
-conf.set_quoted('VERSION', version + '-r13')
+# Use the same release as the package, including for direct source builds.
+release = get_option('package_release')
+if release == ''
+  spec = import('fs').read('../gapless-enhanced.spec')
+  release = spec.split('%global player_release ')[1].split('\n')[0].strip()
+endif
+conf.set_quoted('VERSION', version + '-r' + release.replace('~', '-'))
 conf.set_quoted('LOCALEDIR', get_option('prefix') / get_option('localedir'))
 configure_file(output: 'config.h', configuration: conf)
 

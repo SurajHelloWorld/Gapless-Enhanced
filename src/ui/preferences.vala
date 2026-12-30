@@ -40,7 +40,7 @@ namespace G4 {
 
         public PreferencesWindow (Application app) {
             var settings = app.settings;
-            add_lyrics_settings ();
+            add_lyrics_settings (settings);
 
             blur_row.model = new Gtk.StringList ({_("Never"), _("Always"), _("Art Only")});
             settings.bind ("blur-mode", blur_row, "selected", SettingsBindFlags.DEFAULT);
@@ -79,11 +79,84 @@ namespace G4 {
             this.bind_property ("audio_sink", audiosink_row, "selected", BindingFlags.SYNC_CREATE | BindingFlags.BIDIRECTIONAL);
         }
 
-        private void add_lyrics_settings () {
+        private void add_lyrics_settings (GLib.Settings settings) {
             var group = new Adw.PreferencesGroup ();
             group.title = _("Lyrics providers");
             group.description = _("Free access is enabled for Better Lyrics cached results, QQ Music, NetEase, KuGou, LRCLIB and lyrics.ovh. Optional details are saved in private, unencrypted files on this device.");
             preferences_page.add (group);
+            var words = new Adw.SwitchRow ();
+            words.title = _("Word-by-word highlighting");
+            settings.bind ("lyric-words",words,"active",SettingsBindFlags.DEFAULT);
+            group.add (words);
+            var native_row = new Adw.SwitchRow ();
+            native_row.title = _("Prefer native script");
+            native_row.subtitle = _("Check LRCLIB for timed Indic or Urdu lyrics before romanized word timing.");
+            settings.bind ("lyric-native",native_row,"active",SettingsBindFlags.DEFAULT);
+            group.add (native_row);
+            var typography = new Adw.PreferencesGroup ();
+            typography.title = _("Lyrics appearance");
+            typography.description = _("Automatic font order is Onest, Switzer, Inter, then Manrope. Onest is included.");
+            preferences_page.add (typography);
+            var weight = new Adw.ComboRow ();
+            weight.title = _("Lyrics weight");
+            weight.model = new Gtk.StringList ({ _("Bold (700)"), _("ExtraBold (800)") });
+            settings.bind ("lyric-weight", weight, "selected", SettingsBindFlags.DEFAULT);
+            typography.add (weight);
+            var fontrow = new Adw.ActionRow ();
+            fontrow.title = _("Lyrics font");
+            var automatic = ((!)settings.get_default_value ("lyric-font")).dup_string ();
+            var initial = settings.get_string ("lyric-font");
+            fontrow.subtitle = initial == automatic ? _("Automatic") : initial;
+            var picker = new Gtk.FontDialogButton (new Gtk.FontDialog ());
+            picker.level = Gtk.FontLevel.FAMILY;
+            picker.valign = Gtk.Align.CENTER;
+            picker.font_desc = Pango.FontDescription.from_string (initial.split (",")[0]);
+            bool resetting = false;
+            picker.notify["font-desc"].connect (() => {
+                if (resetting) return;
+                var name = picker.font_desc?.get_family ();
+                if (name == null) return;
+                settings.set_string ("lyric-font-path","");
+                settings.set_string ("lyric-font", (!)name);
+                fontrow.subtitle = (!)name;
+            });
+            fontrow.add_suffix (picker);
+            var loadfont = new Gtk.Button.from_icon_name ("document-open-symbolic");
+            loadfont.valign = Gtk.Align.CENTER;
+            loadfont.tooltip_text = _("Use a local TTF or OTF font");
+            loadfont.clicked.connect (() => {
+                var file = new Gtk.FileDialog ();
+                file.open.begin (this,null,(o,r) => {
+                    try {
+                        var path = file.open.end (r).get_path ();
+                        var name = register_lyric_font (path ?? "");
+                        if (name == null) { fontrow.subtitle = _("Choose a valid local TTF or OTF file."); return; }
+                        get_pango_context ().get_font_map ()?.changed ();
+                        settings.set_string ("lyric-font", (!)name);
+                        settings.set_string ("lyric-font-path", (!)path);
+                        resetting = true;
+                        var desc = new Pango.FontDescription ();
+                        desc.set_family ((!)name);
+                        picker.font_desc = desc;
+                        resetting = false;
+                        fontrow.subtitle = (!)name;
+                    } catch (Error e) {}
+                });
+            });
+            fontrow.add_suffix (loadfont);
+            var font_reset = new Gtk.Button.from_icon_name ("edit-undo-symbolic");
+            font_reset.valign = Gtk.Align.CENTER;
+            font_reset.tooltip_text = _("Restore automatic lyrics font");
+            font_reset.clicked.connect (() => {
+                resetting = true;
+                settings.reset ("lyric-font-path");
+                settings.reset ("lyric-font");
+                picker.font_desc = Pango.FontDescription.from_string (automatic.split (",")[0]);
+                fontrow.subtitle = _("Automatic");
+                resetting = false;
+            });
+            fontrow.add_suffix (font_reset);
+            typography.add (fontrow);
             var key = new Adw.PasswordEntryRow ();
             key.title = _("Better Lyrics API key");
             key.text = provider_read (false) ?? "";
@@ -94,7 +167,7 @@ namespace G4 {
             group.add (email);
             var note = new Adw.ActionRow ();
             note.title = _("Provider access");
-            note.subtitle = _("A saved email enables direct LRC.RED requests and is sent only to that service. Leave both fields blank for free access.");
+            note.subtitle = _("LRC.RED is checked first. An optional contact email is sent only to LRC.RED.");
             group.add (note);
             var buttons = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
             buttons.margin_top = 10;

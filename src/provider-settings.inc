@@ -50,3 +50,8 @@ static struct curl_slist *provider_headers(const char *url,const char *key) {
     g_autofree char *header=g_strconcat("X-API-Key: ",key,NULL);
     return curl_slist_append(NULL,header);
 }
+
+static gchar *red_agent(const char *contact) {
+    const char *base="Gapless-Enhanced/4.6.2 (https://github.com/SurajHelloWorld/Gapless-Enhanced";
+    return valid_provider_value(contact,TRUE) ? g_strconcat(base,"; ",contact,")",NULL) : g_strconcat(base,")",NULL);
+}

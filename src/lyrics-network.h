@@ -1,7 +1,7 @@
 #pragma once
 #include <glib.h>
 gboolean g4_lyrics_helper_start(void);
-gchar *g4_lyrics_lookup(const gchar *title, const gchar *artist, const gchar *album, const gchar *isrc, gint duration);
+gchar *g4_lyrics_lookup(const gchar *title, const gchar *artist, const gchar *album, const gchar *isrc, gint duration, gboolean native_script);
 gchar *g4_lyrics_select_match(const gchar *json,const gchar *title,const gchar *artist,const gchar *album,gint duration,gboolean synced_only);
 gchar *g4_lyrics_ttml_to_lrc(const gchar *xml,gint duration);
 gchar *g4_lyrics_better_ttml_to_lrc(const gchar *xml,gint duration);
@@ -15,3 +15,5 @@ gchar *g4_lyrics_yrc_to_lrc(const gchar *text,gint duration);
 gchar *g4_lyrics_netease_parse(const gchar *json,gint duration);
 gchar *g4_lyrics_kugou_match(const gchar *json,const gchar *title,const gchar *artist,gint duration);
 gchar *g4_lyrics_kugou_parse(const gchar *json);
+typedef gchar *(*RedFetch)(const char *url, gpointer data);
+gchar *g4_red_phase(const char *search,const char *direct,const char *t,const char *a,const char *b,int d,RedFetch fetch,gpointer data);

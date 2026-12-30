@@ -85,21 +85,37 @@ static gboolean same(const char *a,const char *b) {
     gchar *aa=normalized(a),*bb=normalized(b);
     gboolean eq=*aa && g_str_equal(aa,bb);g_free(aa);g_free(bb);return eq;
 }
+static gboolean credits(const char *a,const char *b) {
+    if(same(a,b))return TRUE;
+    g_auto(GStrv) left=g_regex_split_simple("(?i)[,;]| & | feat[.]? | ft[.]? | featuring ",a,0,0);
+    g_auto(GStrv) right=g_regex_split_simple("(?i)[,;]| & | feat[.]? | ft[.]? | featuring ",b,0,0);
+    for(int i=0;left[i]&&i<24;i++)
+        for(int j=0;right[j]&&j<24;j++)if(same(left[i],right[j]))return TRUE;
+    return FALSE;
+}
+static gboolean recording(const char *a,const char *b) {
+    g_autofree char *x=clean_title(a),*y=clean_title(b);
+    if(!same(x,y))return FALSE;
+    const char *variants[]={"live","remix","acoustic","slowed","lo[- ]?fi",NULL};
+    for(int i=0;variants[i];i++){
+        g_autofree char *re=g_strconcat("(?i)\\b",variants[i],"\\b",NULL);
+        if(g_regex_match_simple(re,a,0,0)!=g_regex_match_simple(re,b,0,0))return FALSE;
+    }
+    return TRUE;
+}
+static int release_score(const char *title,const char *album,const char *query_album){
+    g_autofree char *n=normalized(album);
+    gboolean generic=g_regex_match_simple("^(bollywood|variousartists|greatesthits|bestof|superhits|lovesongs|romantichits|hits|tophits|partyhits|singles|compilation)$",n,0,0);
+    if(generic)return -18;
+    return (same(album,query_album)?12:0)+(g_regex_match_simple("(?i)[(]\\s*from\\s+",title,0,0)?10:0);
+}
 static int match_score(cJSON *row,const char *t,const char *a,const char *b,int d) {
-    gchar *ct=clean_title(t),*rt=clean_title(field(row,"trackName"));
-    gboolean title_exact=same(t,field(row,"trackName"));
-    gboolean title_match=title_exact||same(ct,rt);
-    g_free(ct);g_free(rt);
-    if(!title_match) return -1;
-    gchar *ca=primary_artist(a),*ra=primary_artist(field(row,"artistName"));
-    gboolean artist_exact=same(a,field(row,"artistName"));
-    gboolean artist_match=artist_exact||same(ca,ra);
-    g_free(ca);g_free(ra);
-    if(!artist_match) return -1;
+    if(!recording(t,field(row,"trackName"))||!credits(a,field(row,"artistName")))return -1;
+    gboolean title_exact=same(t,field(row,"trackName")),artist_exact=same(a,field(row,"artistName"));
     double dur=cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(row,"duration"));
     double delta=dur-d;if(delta<0)delta=-delta;
     if(!(dur>0 && delta<=5)) return -1;
-    return 100+(title_exact?20:0)+(artist_exact?20:0)+(same(b,field(row,"albumName"))?12:0)-(int)(delta*2);
+    return 100+(title_exact?8:0)+(artist_exact?8:0)+release_score(field(row,"trackName"),field(row,"albumName"),b)-(int)(delta*2);
 }
 /* Select only a closely matching recording, favor synchronized LRC over
  * plain text. Pure function used by offline synthetic regression tests. */
@@ -225,13 +241,13 @@ static void ttml_emit(TtmlState *s){
     if(s->time<0&&s->ranges->len)s->time=g_array_index(s->ranges,TimedRange,0).begin;
     /* Better Lyrics can supply a broad or repeated paragraph start for
      * otherwise correctly timed words. Follow the first actual sung word. */
-    if(s->prefer_word_start&&s->ranges->len){
+    if(s->ranges->len){
         gint64 first=limit+1;
         for(guint i=0;i<s->ranges->len;i++){
             TimedRange r=g_array_index(s->ranges,TimedRange,i);
             if(r.begin>=0&&r.begin<=limit&&r.begin<first)first=r.begin;
         }
-        if(first<=limit)s->time=first;
+        if(first<=limit)s->time=s->prefer_word_start?first:MIN(s->time,first);
     }
     if(s->time<0||s->time>limit||s->count>=5000)return;
     GString *row=g_string_new(NULL);guint pos=0;
@@ -251,7 +267,7 @@ static void ttml_emit(TtmlState *s){
         pos=r.end_byte;
     }
     g_string_append_len(row,s->line->str+pos,s->line->len-pos);
-    gchar *line=g_strstrip(row->str);
+    g_autofree gchar *line=g_utf8_normalize(g_strstrip(row->str),-1,G_NORMALIZE_DEFAULT_COMPOSE);
     for(char *p=line;*p;p++)if(*p=='\n'||*p=='\r'||*p=='\t')*p=' ';
     if(*line&&s->out->len+strlen(line)+32<MAX_RESPONSE-64){
         g_string_append_printf(s->out,"[%02" G_GINT64_FORMAT ":%02" G_GINT64_FORMAT ".%03" G_GINT64_FORMAT "]%s\n",s->time/60000,(s->time/1000)%60,s->time%1000,line);
@@ -315,25 +331,55 @@ static gboolean valid_isrc(const char *s) {
     for(int i=0;i<12;i++)if(!g_ascii_isalnum(s[i]))return FALSE;
     return TRUE;
 }
-gchar *g4_lyrics_red_match(const gchar *json,const gchar *t,const gchar *a,const gchar *b,gint d) {
-    cJSON *root=cJSON_ParseWithLength(json,strlen(json)+1);
-    if(!root)return NULL;
+static gchar **rank_red(const gchar *json,const gchar *t,const gchar *a,const gchar *b,gint d) {
+    gchar **ids=g_new0(gchar*,4);
+    int scores[3]={-1,-1,-1};
+    cJSON *root=json?cJSON_ParseWithLength(json,strlen(json)+1):NULL;
+    if(!root)return ids;
     cJSON *hits=cJSON_GetObjectItemCaseSensitive(root,"hits");
-    gchar *best=NULL;int best_score=-1;
     for(int i=0;i<cJSON_GetArraySize(hits)&&i<30;i++){
         cJSON *row=cJSON_GetArrayItem(hits,i);
-        const char *isrc=field(row,"isrc");
-        if(!valid_isrc(isrc)||!same(t,field(row,"title")))continue;
-        gchar *ca=primary_artist(a),*ra=primary_artist(field(row,"artist"));
-        gboolean artist=same(a,field(row,"artist"))||same(ca,ra);
-        g_free(ca);g_free(ra);if(!artist)continue;
+        const char *id=field(row,"isrc"),*title=field(row,"title"),*artist=field(row,"artist");
+        if(!valid_isrc(id)||!recording(t,title)||!credits(a,artist))continue;
         double dur=cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(row,"duration")),delta=dur-d;
         if(delta<0)delta=-delta;
         if(!(dur>0&&delta<=3))continue;
-        int score=100+(same(b,field(row,"album"))?20:0)-(int)(delta*3);
-        if(score>best_score){g_free(best);best=g_ascii_strup(isrc,-1);best_score=score;}
+        int score=100+(same(t,title)?8:0)+(same(a,artist)?8:0)+release_score(title,field(row,"album"),b)-(int)(delta*3);
+        g_autofree char *upper=g_ascii_strup(id,-1);
+        if(g_strv_contains((const gchar *const*)ids,upper))continue;
+        for(int k=0;k<3;k++)if(score>scores[k]){
+            g_free(ids[2]);
+            for(int m=2;m>k;m--){ids[m]=ids[m-1];scores[m]=scores[m-1];}
+            ids[k]=g_steal_pointer(&upper);scores[k]=score;break;
+        }
     }
-    cJSON_Delete(root);return best;
+    cJSON_Delete(root);return ids;
+}
+gchar *g4_lyrics_red_match(const gchar *json,const gchar *t,const gchar *a,const gchar *b,gint d) {
+    g_auto(GStrv) ids=rank_red(json,t,a,b,d);
+    return g_strdup(ids[0]);
+}
+static gchar *red_get(const char *url,gpointer c){return get_json(c,url);}
+gchar *g4_red_phase(const char *search,const char *direct,const char *t,const char *a,const char *b,int d,RedFetch fetch,gpointer data){
+    gchar *best=NULL;
+    int tries=0;
+    g_auto(GStrv) ids=NULL;
+    for(int i=-1;i<3 && tries<3;i++){
+        if(i<0 && !valid_isrc(direct))continue;
+        if(i==0){
+            g_autofree char *json=fetch(search,data);
+            ids=rank_red(json,t,a,b,d);
+        }
+        const char *id=i<0?direct:ids[i];
+        if(!id)break;
+        if(i>=0&&!g_ascii_strcasecmp(id,direct))continue;
+        g_autofree char *upper=g_ascii_strup(id,-1);
+        g_autofree char *url=g_strdup_printf("https://lrc.red/s/%s.ttml",upper);
+        g_autofree char *xml=fetch(url,data);tries++;
+        if(xml)choose_lyrics(&best,g4_lyrics_ttml_to_lrc(xml,d),"lrc.red");
+        if(lyric_quality(best)==3)break;
+    }
+    return best;
 }
 static void qrc_start(GMarkupParseContext *ctx,const gchar *name,const gchar **keys,const gchar **values,gpointer data,GError **error) {
     gchar **body=data;
@@ -394,12 +440,12 @@ gchar *g4_lyrics_netease_match(const gchar *json,const gchar *t,const gchar *a,c
     for(int i=0;i<cJSON_GetArraySize(songs)&&i<30;i++){
         cJSON *row=cJSON_GetArrayItem(songs,i);
         g_autofree gchar *title=clean_title(field(row,"name"));
-        if(!same(ct,title))continue;
+        if(!recording(t,field(row,"name")))continue;
         cJSON *artists=member(row,"artists");
         if(!artists)artists=member(row,"ar");
         gboolean artist=FALSE;
         for(int j=0;j<cJSON_GetArraySize(artists)&&j<20;j++)
-            if(same(ca,field(cJSON_GetArrayItem(artists,j),"name")))artist=TRUE;
+            if(credits(a,field(cJSON_GetArrayItem(artists,j),"name")))artist=TRUE;
         if(!artist)continue;
         cJSON *dur=member(row,"duration");if(!dur)dur=member(row,"dt");
         double ms=cJSON_GetNumberValue(dur),delta=ms-d*1000.0;
@@ -408,7 +454,7 @@ gchar *g4_lyrics_netease_match(const gchar *json,const gchar *t,const gchar *a,c
         double n=cJSON_GetNumberValue(member(row,"id"));
         if(!(n>=1&&n<=9007199254740991.0)||n!=(gint64)n)continue;
         cJSON *album=member(row,"album");if(!album)album=member(row,"al");
-        int score=100+(same(t,field(row,"name"))?20:0)+(same(b,field(album,"name"))?20:0)-(int)(delta/200);
+        int score=100+(same(t,field(row,"name"))?20:0)+release_score(field(row,"name"),field(album,"name"),b)-(int)(delta/200);
         if(score>best){g_free(id);id=g_strdup_printf("%" G_GINT64_FORMAT,(gint64)n);best=score;}
     }
     cJSON_Delete(root);return id;
@@ -478,7 +524,7 @@ gchar *g4_lyrics_kugou_match(const gchar *json,const gchar *t,const gchar *a,gin
         cJSON *row=cJSON_GetArrayItem(items,i);
         g_autofree gchar *song=clean_title(field(row,"song")),*artist=primary_artist(field(row,"singer"));
         double ms=cJSON_GetNumberValue(member(row,"duration")),delta=ms-d*1000.0;if(delta<0)delta=-delta;
-        if(!same(ct,song)||!same(ca,artist)||!(ms>0&&delta<=3000&&delta<best))continue;
+        if(!recording(t,field(row,"song"))||!credits(a,field(row,"singer"))||!(ms>0&&delta<=3000&&delta<best))continue;
         const gchar *id=field(row,"id"),*key=field(row,"accesskey");
         if(!*id||strlen(id)>32||strspn(id,"0123456789")!=strlen(id)||!*key||strlen(key)>512||strspn(key,"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-")!=strlen(key))continue;
         g_free(result);result=g_strdup_printf("id=%s&accesskey=%s",id,key);best=delta;
@@ -497,7 +543,7 @@ gchar *g4_lyrics_kugou_parse(const gchar *json){
     cJSON_Delete(root);return result;
 }
 
-static gchar *request_lyrics(const char *t,const char *a,const char *b,const char *isrc,int d) {
+static gchar *request_lyrics(const char *t,const char *a,const char *b,const char *isrc,int d,gboolean native_script) {
     if(!*t || !*a || d<=0 || d>86400 || !g_utf8_validate(t,-1,NULL) || !g_utf8_validate(a,-1,NULL) || !g_utf8_validate(b,-1,NULL)) return NULL;
     g_autofree gchar *saved_contact=g4_provider_read(TRUE);
     CURL *c=curl_easy_init();
@@ -520,27 +566,33 @@ static gchar *request_lyrics(const char *t,const char *a,const char *b,const cha
     curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT_MS,3500L);
     curl_easy_setopt(c,CURLOPT_TIMEOUT_MS,6500L);
     curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,response_cb);
-    /* LRC.RED requires an identifying contact. Never invent one or expose
-     * it to other providers; default uses Better Lyrics' LRC.RED-backed API. */
-
-    const gchar *contact=saved_contact?saved_contact:g_getenv("G4MUSIC_LRC_RED_CONTACT");
-    if(valid_provider_value(contact,TRUE)) {
-        gchar *ua=g_strdup_printf("Gapless-Enhanced/4.6.2 (https://github.com/SurajHelloWorld/gapless-g4music-nerd-stat; %s)",contact);
+    /* Optional script preference. Keep the normal word-first path intact. */
+    if(native_script) {
+        url=g_strdup_printf("https://lrclib.net/api/get?track_name=%s&artist_name=%s&album_name=%s&duration=%d",et,ea,eb,d);
+        json=get_json(c,url);g_clear_pointer(&url,g_free);
+        if(json) {
+            cJSON *root=cJSON_ParseWithLength(json,strlen(json)+1);
+            if(root && match_score(root,t,a,b,d)>=0) {
+                const char *value=field(root,"syncedLyrics");
+                if(lyric_quality(value)>=2) {
+                    for(const char *p=value;*p;p=g_utf8_next_char(p)) {
+                        gunichar ch=g_utf8_get_char(p);
+                        if(g_unichar_isalpha(ch) && ((ch>=0x900 && ch<=0xdff) || (ch>=0x600 && ch<=0x8ff))) {
+                            result=g_strdup(value);break;
+                        }
+                    }
+                }
+            }
+            cJSON_Delete(root);g_clear_pointer(&json,g_free);
+            if(result)goto done;
+        }
+    }
+    {
+        g_autofree char *ua=red_agent(saved_contact?saved_contact:g_getenv("G4MUSIC_LRC_RED_CONTACT"));
+        g_autofree char *search=g_strdup_printf("https://lrc.red/search.json?q=%s%%20%s",rt,ra);
         curl_easy_setopt(c,CURLOPT_USERAGENT,ua);
-        gchar *id=valid_isrc(isrc)?g_ascii_strup(isrc,-1):NULL;
-        if(!id){
-            url=g_strdup_printf("https://lrc.red/search.json?q=%s%%20%s",rt,ra);
-            json=get_json(c,url);g_clear_pointer(&url,g_free);
-            if(json){id=g4_lyrics_red_match(json,t,a,b,d);g_clear_pointer(&json,g_free);}
-        }
-        if(id){
-            url=g_strdup_printf("https://lrc.red/s/%s.ttml",id);
-            json=get_json(c,url);g_clear_pointer(&url,g_free);
-            if(json){choose_lyrics(&best,g4_lyrics_ttml_to_lrc(json,d),"lrc.red");g_clear_pointer(&json,g_free);}
-            g_free(id);
-        }
+        best=g4_red_phase(search,isrc,t,a,b,d,red_get,c);
         curl_easy_setopt(c,CURLOPT_USERAGENT,"Gapless-Enhanced/4.6.2 (optional lyrics)");
-        g_free(ua);
         if(lyric_quality(best)==3){result=g_steal_pointer(&best);goto done;}
     }
     /* Query high-resolution sources before line-only ones. Retain a
@@ -658,7 +710,7 @@ done:
 static void worker(int fd) {
     if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK) _exit(1);
     for (;;) {
-        uint32_t h[5];
+        uint32_t h[6];
         if(!transfer(fd,h,sizeof h,FALSE)) break;
         if(h[0]>MAX_FIELD || h[1]>MAX_FIELD || h[2]>MAX_FIELD || h[3]>MAX_FIELD || h[4]>86400) break;
         char *fields[4]={NULL,NULL,NULL,NULL}; gboolean ok=TRUE;
@@ -666,7 +718,7 @@ static void worker(int fd) {
             fields[i]=g_malloc0(h[i]+1);
             if(!transfer(fd,fields[i],h[i],FALSE)) {ok=FALSE;break;}
         }
-        char *result=ok?request_lyrics(fields[0],fields[1],fields[2],fields[3],h[4]):NULL;
+        char *result=ok?request_lyrics(fields[0],fields[1],fields[2],fields[3],h[4],h[5]):NULL;
         for(int i=0;i<4;i++) g_free(fields[i]);
         uint32_t n=result?strlen(result):0;
         if(ok) ok=transfer(fd,&n,sizeof n,TRUE) && (!n||transfer(fd,result,n,TRUE));
@@ -689,9 +741,9 @@ gboolean g4_lyrics_helper_start(void) {
     }
     close(pair[1]); bridge=pair[0]; return TRUE;
 }
-gchar *g4_lyrics_lookup(const gchar *title,const gchar *artist,const gchar *album,const gchar *isrc,gint duration) {
+gchar *g4_lyrics_lookup(const gchar *title,const gchar *artist,const gchar *album,const gchar *isrc,gint duration,gboolean native_script) {
     if(bridge<0 || duration<=0 || duration>86400 || strlen(title)>MAX_FIELD || strlen(artist)>MAX_FIELD || strlen(album)>MAX_FIELD || strlen(isrc)>MAX_FIELD) return NULL;
-    uint32_t h[5]={strlen(title),strlen(artist),strlen(album),strlen(isrc),duration};
+    uint32_t h[6]={strlen(title),strlen(artist),strlen(album),strlen(isrc),duration,native_script};
     gchar *out=NULL; uint32_t n=0;
     g_mutex_lock(&lock);
     if(transfer(bridge,h,sizeof h,TRUE) && transfer(bridge,(void*)title,h[0],TRUE) &&

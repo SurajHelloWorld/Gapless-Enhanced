@@ -1,0 +1,1 @@
+option('package_release', type: 'string', value: '', description: 'RPM release without distribution suffix')

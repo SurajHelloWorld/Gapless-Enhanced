@@ -45,19 +45,34 @@ tabbar revealer box {
 
 /* Lyrics use the adaptive player backdrop. Large text, a single active
  * line, no permanent action chrome, and no card per line. */
+.lyrics-panel headerbar.lyrics-header,
+.lyrics-panel headerbar.lyrics-header > windowhandle > box {
+    padding-left: 0;
+    padding-right: 0;
+}
+.lyrics-panel .lyrics-heading {
+    font-family: "Onest", "Switzer", "Inter", "Manrope", sans-serif;
+    font-weight: 600;
+    font-size: 16px;
+    opacity: 0.88;
+}
+.lyrics-panel .lyrics-header-rule {
+    min-height: 1px;
+    background-image: linear-gradient(to right, transparent, alpha(currentColor, 0.13), transparent);
+}
 .lyrics-panel .lyric-line {
-    font-size: 1.62em;
+    font-size: 1em;
     font-family: "Inter", "Adwaita Sans", sans-serif;
     font-weight: 650;
-    opacity: 0.42;
-    padding: 10px 6px;
+    opacity: 1;
+    padding: 9px 6px;
     border-radius: 9px;
     background: transparent;
     box-shadow: none;
     transition: opacity 240ms ease, background-color 240ms ease;
 }
 .lyrics-panel .lyric-line:hover {
-    opacity: 0.85;
+    opacity: 1;
     background-color: alpha(currentColor, 0.045);
 }
 .lyrics-panel .lyric-line.lyric-active {

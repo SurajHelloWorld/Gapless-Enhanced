@@ -285,7 +285,12 @@ namespace G4 {
         var snapshot = new Gtk.Snapshot ();
         snapshot.push_opacity (opacity);
         snapshot.push_blur (blur);
-        paintable.snapshot (snapshot, size, size);
+        // Overscan the artwork so transparent edges stay outside the crop.
+        int pad = (int)Math.ceil (blur * 1.5);
+        var shift = Graphene.Point ();
+        shift.init (-pad,-pad);
+        snapshot.translate (shift);
+        paintable.snapshot (snapshot, size+2*pad, size+2*pad);
         snapshot.pop ();
         snapshot.pop ();
 
@@ -296,7 +301,12 @@ namespace G4 {
         if (node is Gsk.RenderNode) {
             result = widget.get_native ()?.get_renderer ()?.render_texture ((!)node, rect);
         }
-        return result ?? snapshot.free_to_paintable (rect.size);
+        if (result != null || node == null) return result;
+        var fallback = new Gtk.Snapshot ();
+        fallback.push_clip (rect);
+        fallback.append_node ((!)node);
+        fallback.pop ();
+        return fallback.free_to_paintable (rect.size);
     }
 
     public Pango.Layout create_center_text_layout (Pango.Context context, string family, int width, int height, double font_size) {

@@ -2,6 +2,15 @@
 public extern string? test_ttml_to_lrc (string xml, int duration);
 
 int main () {
+    var nested = test_ttml_to_lrc ("<tt><body><p begin='1.003s'><span begin='1s' end='2s'>Café</span> <span ttm:role='x-bg'><span>drop</span></span><span ttm:role='translation'><span>drop</span></span><span ttm:role='x-roman'><span>drop</span></span><span begin='2s' end='3s'>test</span></p></body></tt>", 5);
+    assert (nested != null);
+    var clean = G4.LyricsDocument.parse ((!)nested).lines[0];
+    assert (clean.text == "Café test" && clean.words.length == 2 && clean.time_ms == 1000);
+    var pieces = G4.LyricsDocument.parse ("[00:01.005]<1000,1200>He<-><1300,1500>llo<-> <1500,1900>world<->").lines[0].tokens ();
+    assert (pieces.length == 2 && pieces[0].text == "Hello" && pieces[0].parts.length == 2);
+    assert (pieces[0].fill (1250) == 0.4 && pieces[0].fill (1500) == 1.0);
+    var scripts = new G4.LyricLine (0,"हिन्दी ਪੰਜਾਬੀ اردو Hello").tokens ();
+    assert (scripts[0].complex_script && scripts[1].complex_script && scripts[2].rtl && !scripts[3].complex_script);
     var doc = G4.LyricsDocument.parse ("[ar:Test]\n[00:01.20][00:05.500]First\n[00:03.02]Second\n[offset:+100]\n[00:08.00]\n");
     assert (doc.synced && doc.lines.length == 4);
     assert (doc.lines[0].time_ms == 1300 && doc.lines[1].time_ms == 3120);

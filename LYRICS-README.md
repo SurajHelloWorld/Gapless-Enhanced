@@ -189,3 +189,15 @@ The project and application display name are Gapless-Enhanced. The RPM is
 `gapless-enhanced`, with an upgrade path from `g4music-nerdstats`. The upstream
 application ID, GSettings schema, data/cache directories and executable remain
 compatible; the RPM also adds the `gapless-enhanced` command.
+
+## R15
+Direct LRC.RED requests use the project URL by default. Contact email is optional and scoped to this provider. Try up to three distinct ISRCs including any embedded ID. The optional native-script mode tries a matched LRCLIB result first. Word mode remains the default. The GTK renderer groups contiguous syllables, preserves the original timing, and uses directional GSK masks. Reduced motion disables lift, scale, bloom and interpolated scrolling. Local file fonts use the application Fontconfig collection and are never copied to the system.
+
+## Lyrics typography
+
+Preferences → Lyrics appearance provides Bold (700, default) and ExtraBold (800).
+Automatic selection tries the included Onest variable font, then locally available
+Switzer, Inter and Manrope. Script-specific fallbacks remain enabled.
+Use the family picker for installed fonts or the folder button for a local TTF
+or OTF. Keep the file in place. The undo button restores automatic selection.
+Custom families without both weights may render the closest available weight.

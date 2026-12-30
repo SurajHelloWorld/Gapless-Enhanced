@@ -1,4 +1,38 @@
 namespace G4 {
+    // Keep byte indices for Pango. Join adjacent timed syllables before shaping.
+    public class SungToken : Object {
+        public string text;
+        public GenericArray<LyricWord> parts = new GenericArray<LyricWord> ();
+        private double[] ends = {};
+        public void add_end (double x) { ends += x; }
+        public int start;
+        public int end;
+        public bool rtl;
+        public bool complex_script;
+        public string fallback = "";
+        public SungToken (string raw, int a, int b) {
+            start = a; end = b;
+            text = raw.substring (a,b-a).normalize (-1, NormalizeMode.DEFAULT_COMPOSE);
+            int pos = 0; unichar c;
+            while (text.get_next_char (ref pos, out c)) {
+                if (c >= 0x600 && c <= 0x8ff) { rtl = true; fallback = "Noto Nastaliq Urdu"; }
+                if (c >= 0x900 && c <= 0x97f) fallback = "Noto Sans Devanagari";
+                if (c >= 0xa00 && c <= 0xa7f) fallback = "Noto Sans Gurmukhi";
+                if (c >= 0x590 && c <= 0xdff) complex_script = true;
+                if (c.isalpha () && c.get_script () != UnicodeScript.LATIN) complex_script = true;
+            }
+        }
+        public double fill (int64 ms) {
+            double f = 0;
+            for (int i=0;i<parts.length;i++) { var p = parts[i];
+                if (ms < p.begin_ms) break;
+                double next = i == parts.length-1 ? 1.0 : ends[i];
+                if (ms < p.end_ms) return f + (next-f)*p.progress (ms);
+                f = next;
+            }
+            return f;
+        }
+    }
     public class LyricWord : Object {
         public int64 begin_ms;
         public int64 end_ms;
@@ -14,6 +48,27 @@ namespace G4 {
     }
 
     public class LyricLine : Object {
+        public GenericArray<SungToken> tokens () {
+            var out_tokens = new GenericArray<SungToken> ();
+            int cursor = 0;
+            try {
+                MatchInfo m;
+                var re = new Regex ("(*UCP)\\S+");
+                if (re.match (text,0,out m)) do {
+                    int a,b;
+                    if (!m.fetch_pos (0,out a,out b)) break;
+                    var t = new SungToken (text,a,b);
+                    while (cursor < words.length && words[cursor].end_byte <= a) cursor++;
+                    for (int j=cursor;j<words.length && words[j].start_byte < b;j++) {
+                        t.parts.add (words[j]);
+                        int until = int.min (b,(int)words[j].end_byte);
+                        t.add_end (text.substring (a,until-a).char_count () / (double)text.substring (a,b-a).char_count ());
+                    }
+                    out_tokens.add (t);
+                } while (m.next ());
+            } catch (RegexError e) { warning ("%s", e.message); }
+            return out_tokens;
+        }
         public int64 time_ms;
         public string text;
         public GenericArray<LyricWord> words = new GenericArray<LyricWord> ();
@@ -41,7 +96,7 @@ namespace G4 {
                     int64 end = int64.parse (mi.fetch (2) ?? "0");
                     var start = (uint)output.len;
                     output.append (word);
-                    if (words.length < 1500 && begin >= time_ms && end > begin && end <= 86403000 && word.strip () != "")
+                    if (words.length < 1500 && begin >= time_ms - 5 && end > begin && end <= 86403000 && word.strip () != "")
                         words.add (new LyricWord (begin, end, start, (uint)output.len));
                     last = b;
                 } while (mi.next ());
@@ -68,7 +123,7 @@ namespace G4 {
                 string segment = raw.substring (last, a-last);
                 uint start = (uint)output.len;
                 output.append (segment);
-                if (words.length < 1500 && previous >= time_ms && next > previous && next <= 86403000 && segment.strip () != "")
+                if (words.length < 1500 && previous >= 0 && previous >= time_ms - 5 && next > previous && next <= 86403000 && segment.strip () != "")
                     words.add (new LyricWord (previous, next, start, (uint)output.len));
                 previous = next;
                 last = b;
@@ -120,7 +175,7 @@ namespace G4 {
             try {
                 var tag = new Regex ("^\\[([0-9]{1,4}):([0-5]?[0-9])(?:[.:]([0-9]{1,3}))?\\]");
                 var offset_re = new Regex ("^\\[offset:([+-]?[0-9]+)\\]$", RegexCompileFlags.CASELESS);
-                foreach (var raw in content.split ("\n")) {
+                foreach (var raw in content.normalize (-1, NormalizeMode.DEFAULT_COMPOSE).split ("\n")) {
                     string line = raw.strip ();
                     if (line.has_prefix ("\xef\xbb\xbf"))
                         line = line.substring (3);

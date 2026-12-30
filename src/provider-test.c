@@ -5,6 +5,8 @@
 #include <string.h>
 #include "provider-settings.inc"
 int main(void) {
+    g_autofree char *anonymous=red_agent(NULL);g_assert_nonnull(strstr(anonymous,"SurajHelloWorld/Gapless-Enhanced"));g_assert_null(strchr(anonymous,64));
+    g_autofree char *bad=red_agent("x@y\r\nInjected");g_assert_cmpstr(bad,==,anonymous);
     g_autofree gchar *root=g_dir_make_tmp("g4-provider-XXXXXX",NULL);
     g_assert_nonnull(root);
     g_setenv("XDG_CONFIG_HOME",root,TRUE);

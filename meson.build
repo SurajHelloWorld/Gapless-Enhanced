@@ -7,6 +7,9 @@ project(
 app_id = 'com.github.neithern.' + meson.project_name()
 version = meson.project_version()
 
+lyric_dir = get_option('datadir') / 'gapless-enhanced'
+install_data('data/Onest.ttf', 'data/Onest-OFL.txt', install_dir: lyric_dir)
+add_project_arguments('-DLYRIC_ONEST_PATH="' + (get_option('prefix') / lyric_dir / 'Onest.ttf') + '"', language: 'c')
 gnome = import('gnome')
 i18n = import('i18n')
 
@@ -20,7 +23,7 @@ if vala_compiler.version().version_compare('>=0.56.10')
   add_project_arguments('--define=VALA_56_10', language: 'vala')
 endif
 
-gtk_dep = dependency('gtk4')
+gtk_dep = dependency('gtk4', version: '>=4.14')
 if gtk_dep.version().version_compare('>=4.8') and vala_compiler.version().version_compare('>=0.56.6')
   add_project_arguments('--define=GTK_4_8', language: 'vala')
 endif
@@ -58,6 +61,7 @@ endif
 cjson_dep = c_compiler.find_library('cjson', required: true)
 
 dependencies = [
+  c_compiler.find_library('fontconfig', required: true),
   dependency('gstreamer-1.0'),
   dependency('gstreamer-tag-1.0'),
   c_compiler.find_library('seccomp', required: true),

@@ -22,7 +22,15 @@ namespace G4 {
         private bool drawer_open = false;
         private bool following = true;
         private int64 scroll_started = 0;
-        private double scroll_start = 0;
+        private double velocity = 0;
+        private double stiffness = 95;
+        private double damping = 17.5;
+        private bool seeking = false;
+        private bool native_script;
+        private bool word_mode = true;
+        private string family;
+        private string? last_text;
+        private string last_source = "";
         public signal void close_requested ();
         private uint duration_retry = 0;
         private int duration_tries = 0;
@@ -38,6 +46,7 @@ namespace G4 {
         private bool force_refresh = false;
         private int active = -2;
         private uint karaoke_tick = 0;
+        private int64 last_frame_ms = -1;
         private int64 anchor_ms = 0;
         private int64 anchor_clock = 0;
         private uint scroll_tick = 0;
@@ -48,13 +57,53 @@ namespace G4 {
         public LyricsPanel (Application app) {
             Object (orientation: Gtk.Orientation.VERTICAL, spacing: 8, vexpand: true, hexpand: true);
             this.app = app;
+            native_script = app.settings.get_boolean ("lyric-native");
+            word_mode = app.settings.get_boolean ("lyric-words");
+            family = app.settings.get_string ("lyric-font");
+            var bundled = register_lyric_font (LYRIC_ONEST_PATH);
+            var custom = register_lyric_font (app.settings.get_string ("lyric-font-path"));
+            if (bundled != null || custom != null)
+                get_pango_context ().get_font_map ().changed ();
+            app.settings.changed.connect ((key) => {
+                if (key == "lyric-native") {
+                    native_script = app.settings.get_boolean (key);
+                    generation++; cancel_retry (); attempted = retried = false;
+                    clear (); if (drawer_open) reload (); return;
+                }
+                if (key != "lyric-font" && key != "lyric-words" && key != "lyric-font-path" && key != "lyric-weight") return;
+                word_mode = app.settings.get_boolean ("lyric-words");
+                family = app.settings.get_string ("lyric-font");
+                if (last_text != null) render ((!)last_text,last_source);
+                if (key == "lyric-words" && word_mode && drawer_open && !busy && doc != null && ((!)doc).quality < 3) {
+                    attempted = false;
+                    reload ();
+                }
+            });
             add_css_class ("lyrics-panel");
             hexpand = false;
             var header = new Gtk.HeaderBar ();
             header.add_css_class ("flat");
-            var title = new Gtk.Label (_("Lyrics"));
-            title.add_css_class ("title-3");
-            header.title_widget = title;
+            header.add_css_class ("lyrics-header");
+            header.show_title_buttons = true;
+            header.title_widget = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            // Center on the full drawer, independent of the title buttons and retry state.
+            var bar = new Gtk.Overlay ();
+            bar.child = header;
+            var heading = new Gtk.Label (_("Lyrics"));
+            heading.add_css_class ("lyrics-heading");
+            heading.can_target = false;
+            heading.xalign = 0.5f;
+            heading.yalign = 0.5f;
+            heading.ellipsize = Pango.EllipsizeMode.END;
+            heading.halign = Gtk.Align.CENTER;
+            heading.valign = Gtk.Align.CENTER;
+            heading.max_width_chars = 10;
+            bar.add_overlay (heading);
+            var rule = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            rule.add_css_class ("lyrics-header-rule");
+            rule.valign = Gtk.Align.END;
+            rule.can_target = false;
+            bar.add_overlay (rule);
             var close = new Gtk.Button.from_icon_name ("sidebar-show-right-symbolic");
             close.tooltip_text = _("Hide lyrics panel");
             close.clicked.connect (() => close_requested ());
@@ -64,8 +113,8 @@ namespace G4 {
             retry.visible = false;
             retry.add_css_class ("flat");
             retry.clicked.connect (() => { if (busy) return; attempted = false; force_refresh = true; duration_tries = 0; reload (); });
-            header.pack_end (retry);
-            append (header);
+            header.pack_start (retry);
+            append (bar);
             pages = new Gtk.Stack ();
             pages.transition_type = Gtk.StackTransitionType.CROSSFADE;
             pages.transition_duration = 200;
@@ -134,14 +183,14 @@ namespace G4 {
             pages.visible_child_name = "message";
             append (pages);
 
-            footer = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
+            footer = new Gtk.Box (Gtk.Orientation.VERTICAL, 4);
             footer.margin_start = 24;
             footer.margin_end = 16;
             footer.margin_bottom = 12;
             source_label = new Gtk.Label ("");
             source_label.xalign = 0;
             source_label.hexpand = true;
-            source_label.ellipsize = Pango.EllipsizeMode.END;
+            source_label.wrap = true;
             source_label.add_css_class ("caption");
             source_label.add_css_class ("lyric-source");
             follow_button = new Gtk.Button.with_label (_("Follow lyrics"));
@@ -170,14 +219,24 @@ namespace G4 {
                 return false;
             });
             scroller.add_controller (scroll);
+            var drag = new Gtk.GestureDrag ();
+            drag.propagation_phase = Gtk.PropagationPhase.CAPTURE;
+            drag.drag_update.connect ((dx,dy) => {
+                if (Math.fabs (dy)>4 && doc != null && ((!)doc).synced) {
+                    following = false;
+                    follow_button.visible = true;
+                    stop_scroll ();
+                }
+            });
+            scroller.add_controller (drag);
             scroller.vadjustment.changed.connect (update_scroll_margins);
             app.player.position_updated.connect ((pos) => {
                 if (drawer_open && pos != Gst.CLOCK_TIME_NONE && app.player.is_current_stream (uri))
                     update_position ((int64)(pos / Gst.MSECOND));
             });
             app.player.state_changed.connect (() => {
-                if (app.player.playing) start_karaoke_tick ();
-                else stop_karaoke_tick ();
+                if (app.player.playing) { start_karaoke_tick (); if (following) scroll_to_active (); }
+                else { stop_karaoke_tick (); stop_scroll (); }
             });
             app.player.duration_changed.connect ((d) => {
                 refresh_duration ();
@@ -322,6 +381,7 @@ namespace G4 {
             stop_karaoke_tick ();
             following = true;
             follow_button.visible = false;
+            last_text = null;
             doc = null;
             active = -2;
             follow_word = -1;
@@ -344,7 +404,7 @@ namespace G4 {
         }
 
         private string cache_path (string track_uri, int64 modified) {
-            string key = Checksum.compute_for_string (ChecksumType.SHA256, "14:" + track_uri + ":" + modified.to_string () + "\n" + track_title + "\n" + track_artist + "\n" + track_album);
+            string key = Checksum.compute_for_string (ChecksumType.SHA256, (native_script ? "15-native:" : "14:") + track_uri + ":" + modified.to_string () + "\n" + track_title + "\n" + track_artist + "\n" + track_album);
             return Path.build_filename (Environment.get_user_cache_dir (), "g4music", "lyrics", key + ".lrc");
         }
 
@@ -381,7 +441,7 @@ namespace G4 {
             if (quality (local) == 3 && render ((!)local, _("Local LRC"))) return;
             if (quality (tags) == 3 && render ((!)tags, _("Embedded lyrics"))) return;
             // Recheck older TTML provider caches even if they claim word timing.
-            bool old_ttml = cached != null && !((!)cached).has_prefix ("[g4-revision:12]\n") &&
+            bool old_ttml = cached != null && !((!)cached).has_prefix ("[g4-revision:15]\n") &&
                 (((!)cached).contains ("[g4-source:Better Lyrics]\n") ||
                 (!((!)cached).has_prefix ("[g4-revision:11]\n") && ((!)cached).contains ("[g4-source:lrc.red]\n")));
             if (!force_refresh && !old_ttml && quality (cached) == 3 && render ((!)cached, _("Cached lyrics"))) return;
@@ -391,6 +451,7 @@ namespace G4 {
             if (quality (tags) > quality (fallback)) { fallback = tags; fallback_source = _("Embedded lyrics"); }
             if (quality (cached) > quality (fallback)) { fallback = cached; fallback_source = _("Cached lyrics"); }
             if (fallback != null && doc == null) render ((!)fallback, fallback_source);
+            if ((!word_mode || (native_script && cached != null && Regex.match_simple ("[ऀ-෿؀-ࣿ]",(!)cached))) && !force_refresh && quality (fallback) >= 2) return;
             if (busy) {
                 if (doc == null) show_message (_("Loading lyrics"), _("Searching lyrics providers…"), true);
                 return;
@@ -412,11 +473,11 @@ namespace G4 {
             string? isrc = null;
             if (app.player.tag_uri == uri && app.player.is_current_stream (uri) && app.player.tag_list != null)
                 ((!)app.player.tag_list).get_string (Gst.Tags.ISRC, out isrc);
-            lookup.begin (track_title, track_artist, track_album, isrc ?? "", duration_sec, cache, fallback, fallback_source, refreshing, ++generation, uri);
+            lookup.begin (track_title, track_artist, track_album, isrc ?? "", duration_sec, cache, fallback, fallback_source, refreshing, ++generation, uri,native_script);
         }
 
-        private async void lookup (string title, string artist, string album, string isrc, int duration, string cache, string? fallback, string fallback_source, bool refreshing, uint ticket, string requested_uri) {
-            var lyrics = yield run_async<string?> (() => lyrics_lookup (title, artist, album, isrc, duration));
+        private async void lookup (string title, string artist, string album, string isrc, int duration, string cache, string? fallback, string fallback_source, bool refreshing, uint ticket, string requested_uri, bool prefer_native) {
+            var lyrics = yield run_async<string?> (() => lyrics_lookup (title, artist, album, isrc, duration,prefer_native));
             busy = false;
             if (ticket != generation || requested_uri != uri) {
                 if (drawer_open) reload ();
@@ -425,13 +486,14 @@ namespace G4 {
             // Late embedded tags can be better than a returned plain result.
             var tags = get_embedded ();
             if (quality (tags) > quality (fallback)) { fallback = tags; fallback_source = _("Embedded lyrics"); }
-            if (quality (lyrics) >= quality (fallback) && quality (lyrics) > 0) {
+            int incoming = quality (lyrics);
+            if (incoming > 0 && incoming >= int.max (quality (fallback),quality (read_text (cache)))) {
                 try {
                     DirUtils.create_with_parents (Path.get_dirname (cache), 0700);
-                    FileUtils.set_contents (cache, "[g4-revision:12]\n" + (!)lyrics);
+                    FileUtils.set_contents (cache, "[g4-revision:15]\n" + (!)lyrics);
                     FileUtils.chmod (cache, 0600);
                 } catch (Error e) { warning ("Lyrics cache: %s", e.message); }
-                if (drawer_open && (doc == null || quality (lyrics) > ((!)doc).quality || refreshing))
+                if (drawer_open && (doc == null || incoming > ((!)doc).quality || (refreshing && incoming >= ((!)doc).quality)))
                     render ((!)lyrics, "LRCLIB");
                 return;
             }
@@ -460,9 +522,11 @@ namespace G4 {
         }
 
         private bool render (owned string lyrics, owned string source) {
+            string original = lyrics;
+            string origin = source;
             bool from_cache = source == _("Cached lyrics");
             if (source == "LRCLIB" || from_cache) {
-                foreach (var rev in new string[] {"6", "7", "8", "10", "11", "12"}) {
+                foreach (var rev in new string[] {"6", "7", "8", "10", "11", "12", "15"}) {
                     string revision = "[g4-revision:" + rev + "]\n";
                     if (lyrics.has_prefix (revision)) lyrics = lyrics.substring (revision.length);
                 }
@@ -483,11 +547,12 @@ namespace G4 {
             clear ();
             cancel_retry ();
             doc = parsed;
-            source_label.label = (parsed.word_synced ? _("Word synced") : parsed.synced ? _("Line synced") : _("Plain lyrics")) + " · " + source;
-            if (source.has_prefix ("lrc.red")) {
-                source_label.set_markup (Markup.escape_text (parsed.word_synced ? _("Word synced") : _("Line synced")) +
-                    " · <a href=\"https://lrc.red\">lrc.red</a>" + (from_cache ? " · " + _("Cached") : ""));
-            }
+            last_text = original;
+            last_source = origin;
+            string mode = parsed.word_synced && word_mode ? _("Word") : parsed.synced ? _("Line") : _("Plain");
+            source_label.label = source.replace ("lrc.red","LRC.RED") + " · " + mode;
+            if (source.has_prefix ("lrc.red"))
+                source_label.set_markup ("<a href=\"https://lrc.red\">LRC.RED</a> · " + Markup.escape_text (mode) + (from_cache ? " · " + _("Cached") : ""));
             set_loading (false);
             retry.visible = true;
             source_label.tooltip_text = source_label.label;
@@ -496,22 +561,21 @@ namespace G4 {
             for (uint i = 0; i < parsed.lines.length; i++) {
                 var line = parsed.lines[i];
                 var button = new Gtk.Button ();
-                var label = new Gtk.Label (line.text == "" ? "♪" : line.text);
-                label.wrap = true;
-                label.wrap_mode = Pango.WrapMode.WORD_CHAR;
-                label.xalign = 0;
-                label.halign = Gtk.Align.FILL;
-                label.hexpand = true;
+                var label = new SungRow (line,word_mode,family,app.settings.get_uint ("lyric-weight") == 1);
+                label.update (parsed.synced ? int.min (3,(int)i+1) : 0,0);
                 button.child = label;
+                button.update_property (Gtk.AccessibleProperty.LABEL,line.text,-1);
                 button.add_css_class ("flat");
                 button.add_css_class ("lyric-line");
                 if (!parsed.synced) { button.add_css_class ("lyric-plain"); button.can_target = false; button.focusable = false; }
                 else {
-                    int64 when_ms = line.time_ms;
+
                     button.clicked.connect (() => {
                         if (app.player.is_current_stream (uri)) {
                             following = true;
                             follow_button.visible = false;
+                            int64 when_ms = label.seek_time ();
+                            seeking = true;
                             app.player.seek ((Gst.ClockTime)(when_ms * Gst.MSECOND));
                             update_position (when_ms);
                         }
@@ -530,8 +594,18 @@ namespace G4 {
         }
 
         private void update_position (int64 ms) {
-            anchor_ms = ms;
-            anchor_clock = get_monotonic_time ();
+            int64 now = get_monotonic_time ();
+            bool animate = app.player.playing && word_mode && get_settings ().gtk_enable_animations;
+            if (anchor_clock > 0 && animate && !seeking) {
+                // Absorb small GStreamer poll jitter, never smear an actual seek.
+                int64 estimate = anchor_ms + ((now-anchor_clock)/1000).clamp (0,180);
+                int64 error = ms - estimate;
+                if (error.abs () <= 45)
+                    ms = int64.max (last_frame_ms,estimate + error / 3);
+                else if (error.abs () > 180) seeking = true;
+            }
+            anchor_ms = last_frame_ms = ms;
+            anchor_clock = now;
             update_highlight (ms);
             start_karaoke_tick ();
         }
@@ -540,38 +614,41 @@ namespace G4 {
             if (doc == null || !((!)doc).synced) return;
             int next = ((!)doc).active_at (ms);
             if (next != active) {
-                if (active >= 0 && active < rows.length) {
-                    rows[active].remove_css_class ("lyric-active");
-                    var old_label = rows[active].child as Gtk.Label;
-                    if (old_label != null) ((!)old_label).attributes = new Pango.AttrList ();
-                }
+                int old = active;
                 active = next;
                 follow_word = -1;
-                if (active < 0 || active >= rows.length) return;
-                rows[active].add_css_class ("lyric-active");
+                // Only the two neighborhoods can change depth.
+                foreach (int center in new int[] {old,next}) {
+                    for (int k=int.max (0,center-3);k<rows.length && k<=center+3;k++)
+                        ((SungRow)rows[k].child).update (int.min (3,(k-next).abs ()),ms);
+                }
                 if (following) scroll_to_active ();
             }
             if (active < 0 || active >= rows.length) return;
             var line = ((!)doc).lines[active];
-            if (line.words.length == 0) return;
-            var label = rows[active].child as Gtk.Label;
-            if (label == null) return;
-            ((!)label).attributes = line.highlight (ms);
+            if (line.words.length == 0 || !word_mode) return;
+            ((SungRow)rows[active].child).update (0,ms);
             int word = line.following_word (ms);
             if (word != follow_word) {
                 follow_word = word;
-                if (following) scroll_to_active ();
+                if (following && rows[active].get_height () > scroller.vadjustment.page_size * 0.34) scroll_to_active ();
             }
         }
 
         private void start_karaoke_tick () {
-            if (karaoke_tick != 0 || !drawer_open || doc == null || !((!)doc).word_synced || !app.player.playing) return;
+            if (!word_mode || !get_settings ().gtk_enable_animations || karaoke_tick != 0 || !drawer_open || doc == null || !((!)doc).word_synced || !app.player.playing) return;
+            if (!app.player.is_current_stream (uri)) return;
             karaoke_tick = add_tick_callback ((widget, clock) => {
-                if (!drawer_open || doc == null || !app.player.playing) { karaoke_tick = 0; return Source.REMOVE; }
+                if (!drawer_open || doc == null || !app.player.playing || !get_settings ().gtk_enable_animations) { karaoke_tick = 0; return Source.REMOVE; }
                 // Interpolation is bounded by the 100 ms GStreamer position poll;
                 // seek/stream-change events immediately re-anchor the clock.
-                if (anchor_clock > 0)
-                    update_highlight (anchor_ms + ((get_monotonic_time () - anchor_clock) / 1000).clamp (0, 150));
+                if (anchor_clock > 0) {
+                    int64 frame = anchor_ms + ((clock.get_frame_time () - anchor_clock) / 1000).clamp (0, 180);
+                    if (frame > last_frame_ms) {
+                        last_frame_ms = frame;
+                        update_highlight (frame);
+                    }
+                }
                 return Source.CONTINUE;
             });
         }
@@ -579,6 +656,7 @@ namespace G4 {
         private void stop_karaoke_tick () {
             if (karaoke_tick != 0) { remove_tick_callback (karaoke_tick); karaoke_tick = 0; }
             anchor_clock = 0;
+            last_frame_ms = -1;
         }
 
         private void update_scroll_margins () {
@@ -597,6 +675,7 @@ namespace G4 {
         }
 
         private void stop_scroll () {
+            velocity = 0;
             if (scroll_idle != 0) { Source.remove (scroll_idle); scroll_idle = 0; }
             if (scroll_tick != 0) {
                 remove_tick_callback (scroll_tick);
@@ -619,42 +698,52 @@ namespace G4 {
                 double anchor = bounds.origin.y + bounds.size.height * 0.5;
                 // Long TTML paragraphs can span several visual text rows.
                 // Use the current timed word's actual Pango line position.
-                if (doc != null && follow_word >= 0 && follow_word < ((!)doc).lines[idx].words.length) {
-                    var label = rows[idx].child as Gtk.Label;
-                    if (label != null) {
-                        Graphene.Rect label_bounds;
-                        if (((!)label).compute_bounds (content, out label_bounds)) {
-                            int lx, ly;
-                            ((!)label).get_layout_offsets (out lx, out ly);
-                            var word = ((!)doc).lines[idx].words[follow_word];
-                            var rect = ((!)label).get_layout ().index_to_pos ((int)word.start_byte);
-                            anchor = label_bounds.origin.y + ly + (rect.y + rect.height * 0.5) / Pango.SCALE;
-                        }
-                    }
+                if (bounds.size.height > adj.page_size * 0.34 && doc != null && follow_word >= 0 && follow_word < ((!)doc).lines[idx].words.length) {
+                    var row = (SungRow)rows[idx].child;
+                    Graphene.Rect child_bounds;
+                    if (row.compute_bounds (content,out child_bounds))
+                        anchor = child_bounds.origin.y + row.focus_y (follow_word);
                 }
-                double target = (anchor + content.margin_top - adj.page_size * 0.20).clamp (adj.lower, double.max (adj.lower, adj.upper-adj.page_size));
+                double target = (anchor + content.margin_top - adj.page_size * 0.36).clamp (adj.lower, double.max (adj.lower, adj.upper-adj.page_size));
+                bool jump = seeking;
+                seeking = false;
                 // Words on the same visual row must not restart the easing.
                 if (scroll_tick != 0 && Math.fabs (scroll_target - target) < 2.0) return Source.REMOVE;
                 if (scroll_tick == 0 && Math.fabs (adj.value - target) < 2.0) return Source.REMOVE;
                 scroll_target = target;
-                scroll_start = adj.value;
-                scroll_started = get_monotonic_time ();
+                double gap = idx>0 && doc!=null ? ((!)doc).lines[idx].time_ms - ((!)doc).lines[idx-1].time_ms : 4000;
+                if (gap>3200 || jump || Math.fabs (target-adj.value)>1.4*adj.page_size) {
+                    stiffness = 95; damping = 17.5;
+                } else {
+                    stiffness = 170+50*Math.pow (1-(gap.clamp (100,800)-100)/700,0.2);
+                    damping = Math.sqrt (stiffness)*2.2;
+                }
                 var settings = Gtk.Settings.get_default ();
-                if (settings != null && !((!)settings).gtk_enable_animations) {
+                if (!app.player.playing || (settings != null && !((!)settings).gtk_enable_animations)) {
                     stop_scroll ();
                     adj.value = scroll_target;
                     return Source.REMOVE;
                 }
                 if (scroll_tick == 0) {
+                    scroll_started = get_monotonic_time ();
                     scroll_tick = add_tick_callback ((widget, clock) => {
                         if (!drawer_open || !following) {
                             scroll_tick = 0;
                             return Source.REMOVE;
                         }
-                        double t = ((get_monotonic_time () - scroll_started) / 360000.0).clamp (0.0, 1.0);
-                        double ease = 1.0 - Math.pow (1.0 - t, 3.0);
-                        adj.value = scroll_start + (scroll_target - scroll_start) * ease;
-                        if (t >= 1.0) {
+                        int64 now = clock.get_frame_time ();
+                        double dt = ((now-scroll_started)/1000000.0).clamp (0.001,0.05)*0.5;
+                        scroll_started = now;
+                        double y = adj.value;
+                        for (int n=0;n<2;n++) {
+                            velocity += (stiffness*(scroll_target-y)-damping*velocity)*dt;
+                            y += velocity*dt;
+                        }
+                        adj.value = y;
+                        if ((Math.fabs (scroll_target-y)<0.4 && Math.fabs (velocity)<2) ||
+                            !app.player.playing || !get_settings ().gtk_enable_animations) {
+                            adj.value = scroll_target;
+                            velocity = 0;
                             scroll_tick = 0;
                             return Source.REMOVE;
                         }

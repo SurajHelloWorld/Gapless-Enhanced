@@ -1,9 +1,10 @@
 Name:           gapless-enhanced
 Version:        4.6.2
-Release:        14%{?dist}
+%global player_release 15
+Release:        %{player_release}%{?dist}
 Summary:        Local-first GTK music player with audio diagnostics and synchronized lyrics
 
-License:        GPL-3.0-or-later
+License:        GPL-3.0-or-later AND OFL-1.1
 URL:            https://github.com/SurajHelloWorld/Gapless-Enhanced
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64
@@ -16,6 +17,7 @@ BuildRequires:  gettext
 BuildRequires:  desktop-file-utils
 BuildRequires:  appstream
 BuildRequires:  pkgconfig(gtk4)
+BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(libadwaita-1)
 BuildRequires:  pkgconfig(gstreamer-1.0)
 BuildRequires:  pkgconfig(gstreamer-tag-1.0)
@@ -41,14 +43,14 @@ A lightweight native GTK music player with gapless playback, original
 technical track statistics, optional word- and line-synchronized lyrics and a local-only player runtime. Its seccomp policy
 prevents creation of IP and remote-network sockets while retaining local
 Wayland, audio server, D-Bus and the route-netlink interface needed by
-sandboxed image decoders. An opt-in lyrics worker uses HTTPS to LRCLIB, Better Lyrics, optional lrc.red, NetEase, KuGou and lyrics.ovh only. Uses Fedora system libraries
+sandboxed image decoders. An opt-in lyrics worker uses HTTPS to LRCLIB, Better Lyrics, lrc.red, NetEase, KuGou and lyrics.ovh only. Uses Fedora system libraries
 without bundled multimedia runtimes.
 
 %prep
 %autosetup -n %{name}-%{version}
 
 %build
-%meson --wrap-mode=nodownload
+%meson --wrap-mode=nodownload -Dpackage_release=%{player_release}
 %meson_build
 
 %install
@@ -58,10 +60,13 @@ ln -s g4music %{buildroot}%{_bindir}/gapless-enhanced
 
 %check
 %meson_test
+expected=$(echo '%{version}-r%{player_release}' | tr '~' '-')
+grep -aFq "$expected" %{buildroot}%{_bindir}/g4music
 
 %files -f g4music.lang
 %license COPYING
-%doc README.md OFFLINE-BUILD.md LYRICS-README.md
+%{_datadir}/gapless-enhanced/
+%doc NOTICE.md README.md OFFLINE-BUILD.md LYRICS-README.md
 %{_bindir}/g4music
 %{_bindir}/gapless-enhanced
 %{_datadir}/applications/com.github.neithern.g4music.desktop
@@ -72,6 +77,27 @@ ln -s g4music %{buildroot}%{_bindir}/gapless-enhanced
 %{_datadir}/icons/hicolor/symbolic/apps/com.github.neithern.g4music-symbolic.svg
 
 %changelog
+* Wed Dec 30 2026 Local build <local@localhost> - 4.6.2-15
+- Stable R15 with LyricGlass word rendering, adaptive scroll and Onest typography.
+
+* Wed Dec 30 2026 Local build <local@localhost> - 4.6.2-15~test6
+- Derive About from the package release and check the executable at build time.
+- Use natural dimensions for the centered lyrics title.
+
+* Wed Dec 30 2026 Local build <local@localhost> - 4.6.2-15~test5
+- Restore the centered Onest heading with an independent control group and fading divider.
+
+* Wed Dec 30 2026 Local build <local@localhost> - 4.6.2-15~test4
+- Remove the visible lyrics heading and retain an accessible header label.
+
+* Wed Dec 30 2026 Local build <local@localhost> - 4.6.2-15~test3
+- Align lyric heading, stabilize wrapped lines and ease word transitions.
+
+* Wed Dec 30 2026 Local build <local@localhost> - 4.6.2-15~test2
+- Include Onest and add configurable Bold and ExtraBold lyrics.
+* Wed Dec 30 2026 Local build <local@localhost> - 4.6.2-15~test1
+- Experimental LyricGlass renderer and provider ranking.
+
 * Sun Dec 27 2026 Local build <local@localhost> - 4.6.2-14
 - Refresh restored lyrics after metadata loads and isolate track changes.
 - Show an animated waveform during lookup.
