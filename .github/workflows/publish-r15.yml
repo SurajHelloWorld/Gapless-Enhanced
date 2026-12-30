@@ -22,7 +22,7 @@ jobs:
           rpm=gapless-enhanced-4.6.2-15.fc45.x86_64.rpm
           src=gapless-enhanced-4.6.2-15.fc45.src.rpm
           for file in "$rpm" "$src" SHA256SUMS; do
-            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/pkgs/fedora/45/$file?ref=$TARGET" > "$file"
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GH_REPO/$TARGET/pkgs/fedora/45/$file" -o "$file"
           done
           sha256sum --strict -c SHA256SUMS
           cat > notes.md <<'NOTES'
